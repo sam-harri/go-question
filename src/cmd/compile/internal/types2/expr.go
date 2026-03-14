@@ -1138,6 +1138,89 @@ func (check *Checker) exprInternal(T *target, x *operand, e syntax.Expr, hint Ty
 	case *syntax.CallExpr:
 		return check.callExpr(x, e)
 
+	case *syntax.QuestionExpr:
+		// Type-check the inner expression (must be a call)
+		call, isCall := e.X.(*syntax.CallExpr)
+		if !isCall {
+			check.errorf(e, InvalidSyntaxTree, "? operator requires a function call")
+			goto Error
+		}
+
+		// Type-check the call itself
+		check.callExpr(x, call)
+		if !x.isValid() {
+			goto Error
+		}
+
+		// Get the result types of the call
+		var resultVars []*Var
+		switch t := x.typ().(type) {
+		case *Tuple:
+			resultVars = t.vars
+		default:
+			if x.typ() != nil {
+				resultVars = []*Var{NewVar(x.Pos(), nil, "", x.typ())}
+			}
+		}
+
+		if len(resultVars) == 0 {
+			check.errorf(e, InvalidSyntaxTree, "? operator requires call returning at least an error")
+			goto Error
+		}
+
+		// Last return value must be error type
+		{
+			lastType := resultVars[len(resultVars)-1].typ
+			if !Identical(lastType, universeError) {
+				errIface, _ := universeError.Underlying().(*Interface)
+				if errIface == nil || !check.implements(lastType, universeError, false, nil) {
+					check.errorf(e, InvalidSyntaxTree, "? operator requires last return value to implement error, got %s", lastType)
+					goto Error
+				}
+			}
+		}
+
+		// Enclosing function must return error as its last return type
+		if check.sig == nil {
+			check.errorf(e, InvalidSyntaxTree, "? operator used outside of function")
+			goto Error
+		}
+		{
+			encResults := check.sig.results
+			if encResults == nil || encResults.Len() == 0 {
+				check.errorf(e, InvalidSyntaxTree, "cannot use ? in function that does not return error")
+				goto Error
+			}
+			encLastType := encResults.vars[encResults.Len()-1].typ
+			if !Identical(encLastType, universeError) {
+				errIface, _ := universeError.Underlying().(*Interface)
+				if errIface == nil || !check.implements(encLastType, universeError, false, nil) {
+					check.errorf(e, InvalidSyntaxTree, "cannot use ? in function whose last return type is not error (got %s)", encLastType)
+					goto Error
+				}
+			}
+		}
+
+		// Set the result type: all return values except the last (error)
+		{
+			nonErrVars := resultVars[:len(resultVars)-1]
+			if len(nonErrVars) == 0 {
+				x.mode_ = novalue
+				x.typ_ = nil // No value
+				x.expr = e
+				return statement
+			} else if len(nonErrVars) == 1 {
+				// (T, error) -> T
+				x.typ_ = nonErrVars[0].typ
+				x.mode_ = value
+			} else {
+				// (A, B, ..., error) -> (A, B, ...)
+				x.typ_ = NewTuple(nonErrVars...)
+				x.mode_ = value
+			}
+			x.expr = e
+		}
+
 	case *syntax.ListExpr:
 		// catch-all for unexpected expression lists
 		check.error(e, InvalidSyntaxTree, "unexpected list of expressions")

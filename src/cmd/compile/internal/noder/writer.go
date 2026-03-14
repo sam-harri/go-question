@@ -1873,6 +1873,11 @@ func (w *writer) expr(expr syntax.Expr) {
 	default:
 		w.p.unexpected("expression", expr)
 
+	case *syntax.QuestionExpr:
+		w.Code(exprQuestion)
+		w.pos(expr)
+		w.expr(expr.X)
+
 	case *syntax.CompositeLit:
 		w.Code(exprCompLit)
 		w.compLit(expr)

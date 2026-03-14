@@ -131,6 +131,9 @@ func (w walker) node(n Node) {
 	case *ParenExpr:
 		w.node(n.X)
 
+	case *QuestionExpr:
+		w.node(n.X)
+
 	case *SelectorExpr:
 		w.node(n.X)
 		w.node(n.Sel)

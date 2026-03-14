@@ -134,8 +134,16 @@ assignOK:
 	if cr > len(rhs) {
 		stmt := stmt.(*ir.AssignListStmt)
 		stmt.SetOp(ir.OAS2FUNC)
-		r := rhs[0].(*ir.CallExpr)
-		rtyp := r.Type()
+
+		r := rhs[0]
+		var rtyp *types.Type
+		if call, ok := r.(*ir.CallExpr); ok {
+			rtyp = call.Type()
+		} else if icall, ok := r.(*ir.InlinedCallExpr); ok {
+			rtyp = icall.Type()
+		} else {
+			base.Fatalf("assign list unexpected rhs: %v", r.Op())
+		}
 
 		mismatched := false
 		failed := false
@@ -150,7 +158,9 @@ assignOK:
 			}
 		}
 		if mismatched && !failed {
-			RewriteMultiValueCall(stmt, r)
+			if call, ok := r.(*ir.CallExpr); ok {
+				RewriteMultiValueCall(stmt, call)
+			}
 		}
 		return
 	}

@@ -2151,6 +2151,78 @@ func (r *reader) expr() (res ir.Node) {
 		typ := r.typ()
 		return ir.NewZero(pos, typ)
 
+	case exprQuestion:
+		pos := r.pos()
+		x := r.expr()
+
+		var init ir.Nodes
+		typ := x.Type()
+		var errTmp *ir.Name
+		var nonErrTmps []ir.Node
+
+		if typ.IsFuncArgStruct() {
+			results := typ.Fields()
+			var lhs []ir.Node
+			for i, f := range results {
+				tmp := r.temp(pos, f.Type)
+				init.Append(typecheck.Stmt(ir.NewDecl(pos, ir.ODCL, tmp)))
+				lhs = append(lhs, tmp)
+				if i == len(results)-1 {
+					errTmp = tmp
+				} else {
+					nonErrTmps = append(nonErrTmps, tmp)
+				}
+			}
+
+			as := ir.NewAssignListStmt(pos, ir.OAS2, lhs, []ir.Node{x})
+			as.Def = true
+			init.Append(typecheck.Stmt(as))
+		} else {
+			errTmp = r.temp(pos, typ)
+			init.Append(typecheck.Stmt(ir.NewDecl(pos, ir.ODCL, errTmp)))
+
+			as := ir.NewAssignStmt(pos, errTmp, x)
+			as.Def = true
+			init.Append(typecheck.Stmt(as))
+		}
+
+		nilNode := ir.NewNilExpr(pos, errTmp.Type())
+		cond := typecheck.Expr(ir.NewBinaryExpr(pos, ir.ONE, errTmp, nilNode))
+
+		ret := ir.NewReturnStmt(pos, nil)
+		funcResults := r.curfn.Type().Results()
+		for i, f := range funcResults {
+			if i == len(funcResults)-1 {
+				ret.Results.Append(errTmp)
+			} else {
+				ret.Results.Append(ir.NewZero(pos, f.Type))
+			}
+		}
+
+		ifStmt := ir.NewIfStmt(pos, cond, []ir.Node{ret}, nil)
+		init.Append(typecheck.Stmt(ifStmt))
+
+		if len(nonErrTmps) == 0 {
+			inlcd := ir.NewInlinedCallExpr(pos, init, nil)
+			inlcd.SetTypecheck(1)
+			inlcd.SetType(nil)
+			return inlcd
+		} else if len(nonErrTmps) == 1 {
+			return ir.InitExpr(init, nonErrTmps[0])
+		} else {
+			inlcd := ir.NewInlinedCallExpr(pos, init, nonErrTmps)
+			inlcd.SetTypecheck(1)
+
+			fields := make([]*types.Field, len(nonErrTmps))
+			for i, tmp := range nonErrTmps {
+				fields[i] = types.NewField(pos, nil, tmp.Type())
+			}
+			t := types.NewStruct(fields)
+			t.StructType().ParamTuple = true
+			inlcd.SetType(t)
+			return inlcd
+		}
+
 	case exprCompLit:
 		return r.compLit()
 

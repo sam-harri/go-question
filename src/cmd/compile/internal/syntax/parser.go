@@ -1139,6 +1139,13 @@ loop:
 				p.advance(_Semi, _Rparen)
 			}
 
+		case _Question:
+			t := new(QuestionExpr)
+			t.pos = pos
+			t.X = x
+			p.next()
+			x = t
+
 		case _Lbrack:
 			p.next()
 
